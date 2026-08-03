@@ -1,7 +1,7 @@
 name: Template CI
 on:
-  push: {branches: [production]}
-  pull_request: {branches: [production]}
+  push: {branches: [main]}
+  pull_request: {branches: [main]}
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
