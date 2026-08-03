@@ -1,0 +1,46 @@
+name: Template release
+on:
+  push: {tags: ["v*.*.*"]}
+permissions: {contents: write}
+concurrency:
+  group: fa-template-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: 20, cache: npm}
+      - name: Validate SemVer and changelog
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor "$(git rev-list -n 1 "$tag")" origin/production
+          version="${tag#v}"
+          test "$(node -p 'require("./package.json").version')" = "$version"
+          python3 - "$version" "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version, output = sys.argv[1:]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(rf"(?ms)^## \[{re.escape(version)}] - \d{{4}}-\d{{2}}-\d{{2}}\s*\n(.*?)(?=^## \[|\Z)")
+          match = pattern.search(text)
+          if not match or not re.search(r"(?m)^### (Added|Changed|Deprecated|Removed|Fixed|Security)$", match.group(1)):
+              raise SystemExit(f"missing categorized CHANGELOG section for {version}")
+          Path(output).write_text(match.group(1).strip() + "\n", encoding="utf-8")
+          PY
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck && npm run build && npm audit --omit=dev --audit-level=high
+      - name: Publish GitHub Release
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "FA Template $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "FA Template $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag
+          fi
